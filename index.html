@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>EPUB Furigana Remover</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- JSZip library for handling zip archives (EPUBs) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        /* Custom styles for file input */
+        .file-input-button {
+            cursor: pointer;
+        }
+        .loader {
+            border: 4px solid #f3f3f3;
+            border-top: 4px solid #3498db;
+            border-radius: 50%;
+            width: 24px;
+            height: 24px;
+            animation: spin 1s linear infinite;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+    </style>
+</head>
+<body class="bg-gray-100 text-gray-800 flex items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-lg bg-white rounded-xl shadow-lg p-8 space-y-6">
+        <!-- Header Section -->
+        <div class="text-center">
+            <h1 class="text-3xl font-bold text-gray-900">EPUB Furigana Remover</h1>
+            <p class="text-gray-500 mt-2">Upload your Japanese EPUB file to remove all furigana (<ruby><rt>ルビ</rt></ruby>) characters.</p>
+        </div>
+
+        <!-- File Upload Section -->
+        <div>
+            <label for="epubFile" class="block text-sm font-medium text-gray-700 mb-2">EPUB File:</label>
+            <div class="flex items-center justify-center w-full">
+                <label for="epubFile" class="flex flex-col items-center justify-center w-full h-48 border-2 border-gray-300 border-dashed rounded-lg cursor-pointer bg-gray-50 hover:bg-gray-100 transition-colors">
+                    <div class="flex flex-col items-center justify-center pt-5 pb-6">
+                        <svg class="w-10 h-10 mb-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 16a4 4 0 01-.88-7.903A5 5 0 1115.9 6L16 6a5 5 0 011 9.9M15 13l-3-3m0 0l-3 3m3-3v12"></path></svg>
+                        <p class="mb-2 text-sm text-gray-500"><span class="font-semibold">Click to upload</span> or drag and drop</p>
+                        <p class="text-xs text-gray-500">Select your .epub file</p>
+                        <p id="fileName" class="text-sm text-blue-600 mt-2 font-medium"></p>
+                    </div>
+                    <input id="epubFile" type="file" class="hidden" accept=".epub" />
+                </label>
+            </div>
+        </div>
+        
+        <!-- Action Button -->
+        <button id="processBtn" class="w-full bg-blue-600 text-white font-bold py-3 px-4 rounded-lg hover:bg-blue-700 focus:outline-none focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 disabled:bg-gray-400 disabled:cursor-not-allowed transition-all flex items-center justify-center space-x-2">
+            <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+              <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-10.707a1 1 0 00-1.414-1.414L9 8.586 7.707 7.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd" />
+            </svg>
+            <span>Process and Download</span>
+        </button>
+
+        <!-- Status/Result Section -->
+        <div id="status" class="text-center text-sm font-medium"></div>
+
+    </div>
+
+    <script>
+        const epubFileInput = document.getElementById('epubFile');
+        const processBtn = document.getElementById('processBtn');
+        const statusDiv = document.getElementById('status');
+        const fileNameDiv = document.getElementById('fileName');
+        let uploadedFile = null;
+
+        // Event listener for file selection
+        epubFileInput.addEventListener('change', (event) => {
+            uploadedFile = event.target.files[0];
+            if (uploadedFile) {
+                fileNameDiv.textContent = uploadedFile.name;
+                statusDiv.innerHTML = ''; // Clear previous status
+            } else {
+                fileNameDiv.textContent = '';
+            }
+        });
+
+        // Event listener for the process button
+        processBtn.addEventListener('click', async () => {
+            if (!uploadedFile) {
+                showStatus('Please select an EPUB file first.', 'error');
+                return;
+            }
+
+            // Disable button and show loading state
+            toggleLoading(true);
+            showStatus('Processing... this may take a moment.', 'info');
+
+            try {
+                // 1. Read the EPUB file as a buffer
+                const fileBuffer = await uploadedFile.arrayBuffer();
+
+                // 2. Load the EPUB (which is a zip file)
+                const zip = await JSZip.loadAsync(fileBuffer);
+                
+                // Get a list of all files in the EPUB that are likely to contain content
+                const contentFiles = Object.keys(zip.files).filter(name => 
+                    (name.endsWith('.html') || name.endsWith('.xhtml') || name.endsWith('.xml')) && !zip.files[name].dir
+                );
+
+                if (contentFiles.length === 0) {
+                    throw new Error("Could not find any content files (HTML/XHTML) in the EPUB.");
+                }
+
+                showStatus(`Found ${contentFiles.length} content files. Removing furigana...`, 'info');
+
+                // 3. Process each content file
+                for (const filename of contentFiles) {
+                    const file = zip.file(filename);
+                    if (file) {
+                        const content = await file.async('string');
+                        const modifiedContent = removeFurigana(content);
+                        // Replace the old file with the modified one
+                        zip.file(filename, modifiedContent);
+                    }
+                }
+
+                // 4. Generate the new EPUB file
+                showStatus('Repackaging EPUB...', 'info');
+                const newEpubBlob = await zip.generateAsync({
+                    type: 'blob',
+                    mimeType: 'application/epub+zip'
+                });
+
+                // 5. Trigger download
+                const originalName = uploadedFile.name.replace(/\.epub$/, '');
+                const newFilename = `${originalName}-no-furigana.epub`;
+                downloadBlob(newEpubBlob, newFilename);
+
+                showStatus(`Success! Your file is downloading as ${newFilename}`, 'success');
+
+            } catch (error) {
+                console.error('An error occurred:', error);
+                showStatus(`Error: ${error.message}`, 'error');
+            } finally {
+                // Re-enable the button
+                toggleLoading(false);
+            }
+        });
+        
+        /**
+         * Removes furigana (<ruby>) tags from an HTML/XHTML string.
+         * It replaces the entire <ruby> element with its base text.
+         * @param {string} htmlString - The HTML content as a string.
+         * @returns {string} The HTML content with furigana removed.
+         */
+        function removeFurigana(htmlString) {
+            // Use the browser's built-in parser to safely manipulate the HTML
+            const parser = new DOMParser();
+            // Use 'application/xhtml+xml' for EPUB content to preserve self-closing tags
+            const doc = parser.parseFromString(htmlString, 'application/xhtml+xml');
+            
+            // Find all <ruby> elements
+            const rubies = doc.querySelectorAll('ruby');
+            
+            rubies.forEach(ruby => {
+                let baseText = '';
+                // Iterate through the child nodes of the <ruby> element
+                for (const child of ruby.childNodes) {
+                    // The base text is usually in text nodes or <rb> elements.
+                    // We ignore <rt> (the furigana) and <rp> (parentheses for fallback).
+                    if (child.nodeType === Node.TEXT_NODE) {
+                        baseText += child.textContent;
+                    }
+                }
+
+                // If no text nodes were found, it might be a different structure.
+                // As a fallback, we can try to get all text and remove the furigana text.
+                if (!baseText.trim()) {
+                    const rtContent = Array.from(ruby.querySelectorAll('rt')).map(rt => rt.textContent).join('');
+                    baseText = ruby.textContent.replace(new RegExp(rtContent, 'g'), '');
+                }
+
+                // Create a new text node with the extracted base text
+                const newTextNode = doc.createTextNode(baseText);
+                
+                // Replace the entire <ruby> element with the new text node
+                if (ruby.parentNode) {
+                    ruby.parentNode.replaceChild(newTextNode, ruby);
+                }
+            });
+
+            // Check for parser errors, which can happen with malformed documents
+            const parseError = doc.querySelector('parsererror');
+            if (parseError) {
+                console.warn('Parser error encountered. Falling back to original content for this file.', parseError);
+                return htmlString; // Return original string if parsing fails
+            }
+
+            // Serialize the modified document back to a string
+            const serializer = new XMLSerializer();
+            return serializer.serializeToString(doc);
+        }
+
+        /**
+         * Creates a link and triggers a download for a Blob object.
+         * @param {Blob} blob - The file content as a Blob.
+         * @param {string} filename - The desired name for the downloaded file.
+         */
+        function downloadBlob(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+            URL.revokeObjectURL(url); // Clean up the object URL
+        }
+
+        /**
+         * Displays a status message to the user.
+         * @param {string} message - The message to display.
+         * @param {'info'|'success'|'error'} type - The type of message.
+         */
+        function showStatus(message, type = 'info') {
+            statusDiv.textContent = message;
+            statusDiv.classList.remove('text-green-600', 'text-red-600', 'text-gray-600');
+            switch (type) {
+                case 'success':
+                    statusDiv.classList.add('text-green-600');
+                    break;
+                case 'error':
+                    statusDiv.classList.add('text-red-600');
+                    break;
+                case 'info':
+                default:
+                    statusDiv.classList.add('text-gray-600');
+                    break;
+            }
+        }
+
+        /**
+         * Toggles the loading state of the main button.
+         * @param {boolean} isLoading - Whether to show the loading state.
+         */
+        function toggleLoading(isLoading) {
+            processBtn.disabled = isLoading;
+            const buttonText = processBtn.querySelector('span');
+            const buttonIcon = processBtn.querySelector('svg');
+            
+            if (isLoading) {
+                processBtn.classList.add('cursor-wait');
+                buttonText.textContent = 'Processing...';
+                // Hide icon and show loader
+                if (buttonIcon) buttonIcon.style.display = 'none';
+                if (!processBtn.querySelector('.loader')) {
+                    const loader = document.createElement('div');
+                    loader.className = 'loader';
+                    processBtn.prepend(loader);
+                }
+            } else {
+                processBtn.classList.remove('cursor-wait');
+                buttonText.textContent = 'Process and Download';
+                // Hide loader and show icon
+                const loader = processBtn.querySelector('.loader');
+                if (loader) loader.remove();
+                if (buttonIcon) buttonIcon.style.display = 'block';
+            }
+        }
+    </script>
+</body>
+</html>
